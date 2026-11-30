@@ -26,6 +26,8 @@ removing the worktree first.
   removes the worktree first, then the branch.
 - Deletion runs off the event loop behind a progress spinner: removing a large
   worktree can take a while, and the UI keeps drawing instead of looking frozen.
+- The branch list appears immediately, even in a repository with a very deep
+  history; merged status fills in behind it (see [Startup](#startup)).
 - The current branch (`HEAD`) is shown but protected from deletion.
 - Notices when a newer release exists and can install it in place, after asking
   (see [Staying up to date](#staying-up-to-date)).
@@ -232,6 +234,28 @@ gbm() {
 The UI itself is drawn on stderr, and stdout stays empty in every other case, so
 the wrapper still shows the TUI normally and stays put unless a worktree was
 picked.
+
+## Startup
+
+The branch list is drawn before the slow part has finished. Listing the refs
+takes a couple of milliseconds whatever the repository's size, but working out
+which branches are *merged* means walking the whole history from HEAD — about
+1.9 seconds per 300,000 commits, and far longer on a large monorepo.
+
+So that walk happens on a background thread and the list goes up straight away:
+
+```
+ git-branch-manager   3/14   ⠙ finding merged branches (180,000 commits)
+```
+
+While that line is showing, the list is fully usable — move around, and press
+`Enter` to switch, which needs no merged status at all. Only `d` waits, because
+whether a branch is merged is exactly what decides between a plain delete and a
+confirmation prompt; it says so and leaves the list alone until the answer is
+in. The `(unmerged — needs force)` marker stays absent rather than guessing.
+
+A repository's `commit-graph` file does not help here: measured on 300,000
+commits, libgit2's walk takes the same time with and without one.
 
 ## Staying up to date
 
