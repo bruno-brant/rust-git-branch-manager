@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyModifiers};
 
-use crate::git::{BranchInfo, GitOperations};
+use crate::git::{BranchInfo, GitOperations, ScanUpdate};
 use crate::update;
 
 /// What the UI is currently showing / waiting on.
@@ -116,6 +116,13 @@ pub struct App<G: GitOperations> {
     /// Set when a checkout succeeded and the tool is exiting because of it, so
     /// the caller can say which branch you landed on.
     pub switched_to: Option<String>,
+    /// Carries worktree attachments and merged status in from the background
+    /// scan. `None` once the scan is over.
+    scan: Option<Receiver<ScanUpdate>>,
+    /// Commits the scan has walked, for the "still working" line.
+    pub scanned_commits: usize,
+    /// Set if the scan gave up; merged status then stays unknown for good.
+    pub scan_failed: Option<String>,
     /// Set when the background check finds a newer release.
     pub update: UpdateState,
     /// Carries that check's answer back from its thread.
@@ -124,8 +131,11 @@ pub struct App<G: GitOperations> {
 
 impl<G: GitOperations + Send + 'static> App<G> {
     pub fn new(git: G) -> Result<Self> {
+        // Names only — everything slow is resolved by the scan, so the list is on
+        // screen immediately even in a repository with a huge history.
         let branches = git.list_branches()?;
         let selected = vec![false; branches.len()];
+        let scan = Some(git.start_scan());
         Ok(Self {
             git: Arc::new(Mutex::new(git)),
             branches,
@@ -137,6 +147,9 @@ impl<G: GitOperations + Send + 'static> App<G> {
             should_quit: false,
             switch_to_worktree: None,
             switched_to: None,
+            scan,
+            scanned_commits: 0,
+            scan_failed: None,
             update: UpdateState::Idle,
             update_check: None,
         })
@@ -150,8 +163,15 @@ impl<G: GitOperations + Send + 'static> App<G> {
     }
 
     /// Re-read branches from disk and reset selection, keeping the cursor in range.
+    /// The slow parts start over in the background, exactly as at startup.
     pub fn refresh(&mut self) -> Result<()> {
-        let branches = self.git().list_branches()?;
+        let (branches, scan) = {
+            let git = self.git();
+            (git.list_branches()?, git.start_scan())
+        };
+        self.scan = Some(scan);
+        self.scanned_commits = 0;
+        self.scan_failed = None;
         self.branches = branches;
         self.selected = vec![false; self.branches.len()];
         if self.cursor >= self.branches.len() {
@@ -285,6 +305,18 @@ impl<G: GitOperations + Send + 'static> App<G> {
             return Ok(());
         }
 
+        // Deleting turns on merged status: merged branches go immediately, the
+        // rest need confirming. Rather than guess while the scan is still
+        // running, say so and let the user press `d` again in a moment.
+        let unknown = targets.iter().any(|&i| {
+            let b = &self.branches[i];
+            !b.is_blocked() && b.worktree.is_none() && b.is_merged.is_none()
+        });
+        if unknown && self.scan_failed.is_none() {
+            self.status = "still working out which branches are merged — one moment".into();
+            return Ok(());
+        }
+
         let mut safe = Vec::new();
         let mut force = Vec::new();
         let mut worktree = Vec::new();
@@ -296,9 +328,11 @@ impl<G: GitOperations + Send + 'static> App<G> {
                 blocked += 1;
             } else if b.worktree.is_some() {
                 worktree.push(i);
-            } else if b.is_merged {
+            } else if b.is_merged == Some(true) {
                 safe.push(i);
             } else {
+                // Unmerged, or unknown because the scan failed: either way this
+                // goes through confirmation rather than being deleted outright.
                 force.push(i);
             }
         }
@@ -459,6 +493,50 @@ impl<G: GitOperations + Send + 'static> App<G> {
         self.status = "update skipped".into();
     }
 
+    /// True while worktrees and merged status are still being worked out.
+    pub fn is_scanning(&self) -> bool {
+        self.scan.is_some()
+    }
+
+    /// Take in whatever the background scan has worked out. Each update is
+    /// applied to the rows already on screen, so the list fills in rather than
+    /// appearing all at once.
+    fn poll_scan(&mut self) {
+        let Some(rx) = &self.scan else { return };
+        loop {
+            match rx.try_recv() {
+                Ok(ScanUpdate::Worktrees(map)) => {
+                    for b in &mut self.branches {
+                        b.worktree = map.get(&b.name).cloned();
+                    }
+                }
+                Ok(ScanUpdate::Progress(n)) => self.scanned_commits = n,
+                Ok(ScanUpdate::Merged(merged)) => {
+                    for b in &mut self.branches {
+                        b.is_merged = Some(merged.contains(&b.name));
+                    }
+                    self.scan = None;
+                    return;
+                }
+                Ok(ScanUpdate::Failed(e)) => {
+                    self.scan_failed = Some(e);
+                    self.scan = None;
+                    return;
+                }
+                Err(TryRecvError::Empty) => return,
+                // The thread ended without a verdict; treat it as a failure
+                // rather than waiting for something that is never coming.
+                Err(TryRecvError::Disconnected) => {
+                    if self.scan_failed.is_none() {
+                        self.scan_failed = Some("the scan stopped unexpectedly".into());
+                    }
+                    self.scan = None;
+                    return;
+                }
+            }
+        }
+    }
+
     /// Absorb whatever the update check and the updater thread have reported.
     fn poll_update(&mut self) {
         if let Some(rx) = &self.update_check {
@@ -511,6 +589,7 @@ impl<G: GitOperations + Send + 'static> App<G> {
     /// the worker has reported, and finishes the batch when the worker hangs up.
     /// A no-op unless a delete batch is running.
     pub fn tick(&mut self) -> Result<()> {
+        self.poll_scan();
         self.poll_update();
         let worker_done = match &mut self.mode {
             Mode::Working(w) => {
@@ -550,6 +629,7 @@ impl<G: GitOperations + Send + 'static> App<G> {
     pub fn poll_interval(&self) -> Duration {
         match self.mode {
             Mode::Working(_) | Mode::Updating(_) => Duration::from_millis(80),
+            _ if self.is_scanning() => Duration::from_millis(80),
             _ => Duration::from_millis(200),
         }
     }
@@ -665,6 +745,11 @@ mod tests {
         /// When set, every delete blocks until the test sends on the paired
         /// sender — the only way to observe a batch while it is still running.
         gate: Option<Receiver<()>>,
+        /// When set, `start_scan` hands back a channel that stays open and
+        /// silent, so a test can look at the app mid-scan.
+        withhold_scan: bool,
+        /// Keeps those senders alive; dropping one would end the scan.
+        held_scans: RefCell<Vec<mpsc::Sender<ScanUpdate>>>,
     }
 
     impl MockGit {
@@ -676,7 +761,15 @@ mod tests {
                 switched: RefCell::new(Vec::new()),
                 fail_on: Vec::new(),
                 gate: None,
+                withhold_scan: false,
+                held_scans: RefCell::new(Vec::new()),
             }
+        }
+
+        /// Hand back a scan that never reports, leaving merged status unknown.
+        fn scan_withheld(mut self) -> Self {
+            self.withhold_scan = true;
+            self
         }
 
         /// Hold every delete until the returned sender is used.
@@ -710,8 +803,40 @@ mod tests {
     }
 
     impl GitOperations for MockGit {
+        /// Like the real one: names and HEAD only. Worktrees and merged status
+        /// are the scan's job, so tests exercise the same two-stage path the
+        /// application does.
         fn list_branches(&self) -> Result<Vec<BranchInfo>> {
-            Ok(self.branches.borrow().clone())
+            Ok(self
+                .branches
+                .borrow()
+                .iter()
+                .map(|b| BranchInfo {
+                    worktree: None,
+                    is_merged: None,
+                    ..b.clone()
+                })
+                .collect())
+        }
+        fn start_scan(&self) -> Receiver<ScanUpdate> {
+            let (tx, rx) = mpsc::channel();
+            if self.withhold_scan {
+                self.held_scans.borrow_mut().push(tx);
+                return rx;
+            }
+            let branches = self.branches.borrow();
+            let worktrees = branches
+                .iter()
+                .filter_map(|b| b.worktree.clone().map(|p| (b.name.clone(), p)))
+                .collect();
+            let merged = branches
+                .iter()
+                .filter(|b| b.is_merged == Some(true))
+                .map(|b| b.name.clone())
+                .collect();
+            let _ = tx.send(ScanUpdate::Worktrees(worktrees));
+            let _ = tx.send(ScanUpdate::Merged(merged));
+            rx
         }
         fn delete_branch(&self, name: &str) -> Result<()> {
             self.wait_at_gate();
@@ -748,7 +873,7 @@ mod tests {
         BranchInfo {
             name: name.to_string(),
             is_head: false,
-            is_merged: true,
+            is_merged: Some(true),
             worktree: None,
         }
     }
@@ -760,7 +885,7 @@ mod tests {
     }
     fn unmerged(name: &str) -> BranchInfo {
         BranchInfo {
-            is_merged: false,
+            is_merged: Some(false),
             ..branch(name)
         }
     }
@@ -776,8 +901,12 @@ mod tests {
         app.git.lock().unwrap()
     }
 
+    /// An app that has had one pass of the event loop, so the background scan's
+    /// results are in — which is the state any key press meets in practice.
     fn app_with(branches: Vec<BranchInfo>) -> App<MockGit> {
-        App::new(MockGit::new(branches)).unwrap()
+        let mut app = App::new(MockGit::new(branches)).unwrap();
+        app.tick().unwrap();
+        app
     }
 
     // --- Key bindings -----------------------------------------------------
@@ -917,6 +1046,113 @@ mod tests {
         assert!(app.git.lock().unwrap().deleted.borrow().is_empty());
         assert!(app.status.contains("error"), "status: {}", app.status);
         assert!(app.status.contains("danger"), "status: {}", app.status);
+    }
+
+    // --- Progressive loading ----------------------------------------------
+    //
+    // Resolving merged status walks the whole history, which takes tens of
+    // seconds on a large repository. The list must be usable before that
+    // finishes, which is what these pin.
+
+    #[test]
+    fn branches_are_listed_before_the_scan_has_answered() {
+        let app = App::new(MockGit::new(vec![head("main"), branch("a")]).scan_withheld()).unwrap();
+
+        assert_eq!(app.branches.len(), 2, "the list is on screen immediately");
+        assert!(app.is_scanning(), "and the slow part is still running");
+        assert!(
+            app.branches.iter().all(|b| b.is_merged.is_none()),
+            "merged status is not yet known, and is not guessed at"
+        );
+        assert!(app.branches[0].is_head, "HEAD is known from the start");
+    }
+
+    #[test]
+    fn switching_works_while_the_scan_is_still_running() {
+        let mut app =
+            App::new(MockGit::new(vec![head("main"), branch("a")]).scan_withheld()).unwrap();
+        app.cursor = 1;
+        press(&mut app, KeyCode::Enter);
+
+        assert_eq!(
+            *g(&app).switched.borrow(),
+            vec!["a"],
+            "switching needs no merged status, so it must not wait for one"
+        );
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn deleting_waits_for_the_scan_rather_than_guessing() {
+        let mut app =
+            App::new(MockGit::new(vec![head("main"), branch("a")]).scan_withheld()).unwrap();
+        app.cursor = 1;
+        press(&mut app, KeyCode::Char('d'));
+
+        assert!(
+            g(&app).deleted.borrow().is_empty(),
+            "a branch of unknown status must not be deleted outright"
+        );
+        assert!(
+            matches!(app.mode, Mode::Browsing),
+            "and must not be half-asked about"
+        );
+        assert!(app.status.contains("one moment"), "status: {}", app.status);
+    }
+
+    #[test]
+    fn the_scan_fills_the_list_in_as_it_answers() {
+        let mut app = App::new(MockGit::new(vec![
+            head("main"),
+            branch("merged-one"),
+            unmerged("unmerged-one"),
+            worktree("parked", "/tmp/wt"),
+        ]))
+        .unwrap();
+        assert!(app.is_scanning());
+
+        app.tick().unwrap();
+
+        assert!(!app.is_scanning(), "the scan is done");
+        let by_name = |n: &str| app.branches.iter().find(|b| b.name == n).unwrap().clone();
+        assert_eq!(by_name("merged-one").is_merged, Some(true));
+        assert_eq!(by_name("unmerged-one").is_merged, Some(false));
+        assert_eq!(
+            by_name("parked").worktree.as_deref(),
+            Some(Path::new("/tmp/wt")),
+            "worktree attachments arrive from the scan too"
+        );
+    }
+
+    #[test]
+    fn a_failed_scan_routes_deletes_through_confirmation_rather_than_blocking_them() {
+        let mut app =
+            App::new(MockGit::new(vec![head("main"), branch("a")]).scan_withheld()).unwrap();
+        // The scan thread dying is reported as a failure, not waited on forever.
+        app.scan = None;
+        app.scan_failed = Some("boom".into());
+        app.cursor = 1;
+        press(&mut app, KeyCode::Char('d'));
+
+        assert!(
+            matches!(app.mode, Mode::Confirm(_)),
+            "unknown status is treated as unmerged, so the user is asked"
+        );
+        assert!(
+            g(&app).deleted.borrow().is_empty(),
+            "nothing deleted without a yes"
+        );
+    }
+
+    #[test]
+    fn refresh_starts_the_scan_again() {
+        let mut app = app_with(vec![head("main"), branch("a")]);
+        assert!(!app.is_scanning());
+        app.refresh().unwrap();
+        assert!(
+            app.is_scanning() || app.branches.iter().all(|b| b.is_merged.is_some()),
+            "refresh re-runs the slow part instead of keeping stale answers"
+        );
     }
 
     // --- Update check, prompt, and install --------------------------------
@@ -1396,6 +1632,7 @@ mod tests {
     fn delete_errors_are_reported_in_status() {
         let git = MockGit::new(vec![branch("a"), branch("b")]).failing_on(&["b"]);
         let mut app = App::new(git).unwrap();
+        app.tick().unwrap(); // let the scan's merged status land
         app.selected = vec![true, true];
         app.request_delete().unwrap();
         // "a" deleted, "b" failed.

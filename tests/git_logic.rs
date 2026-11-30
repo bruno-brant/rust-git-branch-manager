@@ -83,13 +83,13 @@ fn merged_branch_is_detected_as_merged() {
     repo.branch("feature-merged", &repo.find_commit(head).unwrap(), false)
         .unwrap();
 
-    let branches = git::list_branches(&repo).unwrap();
+    let branches = git::list_branches_complete(&repo).unwrap();
     let f = branches
         .iter()
         .find(|b| b.name == "feature-merged")
         .unwrap();
     assert!(
-        f.is_merged,
+        f.is_merged == Some(true),
         "a branch with no commits beyond HEAD is merged"
     );
     assert!(!f.is_head);
@@ -116,13 +116,13 @@ fn unmerged_branch_is_detected_as_unmerged() {
     repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
         .unwrap();
 
-    let branches = git::list_branches(&repo).unwrap();
+    let branches = git::list_branches_complete(&repo).unwrap();
     let f = branches
         .iter()
         .find(|b| b.name == "feature-unmerged")
         .unwrap();
     assert!(
-        !f.is_merged,
+        f.is_merged == Some(false),
         "a branch with a commit not on HEAD is unmerged"
     );
 }
@@ -132,7 +132,7 @@ fn head_branch_is_flagged() {
     let tmp = TempDir::new();
     let repo = init_repo(&tmp.path);
 
-    let branches = git::list_branches(&repo).unwrap();
+    let branches = git::list_branches_complete(&repo).unwrap();
     let main = branches.iter().find(|b| b.name == "main").unwrap();
     assert!(main.is_head);
     assert!(main.is_blocked());
@@ -160,7 +160,7 @@ fn worktree_branch_is_mapped_to_its_path() {
     repo.worktree("feature-worktree", &wt_path, Some(&opts))
         .unwrap();
 
-    let branches = git::list_branches(&repo).unwrap();
+    let branches = git::list_branches_complete(&repo).unwrap();
     let f = branches
         .iter()
         .find(|b| b.name == "feature-worktree")
@@ -204,7 +204,7 @@ fn switch_branch_moves_head_and_updates_the_working_tree() {
         "a file that only exists on feature should be gone"
     );
 
-    let branches = git::list_branches(&repo).unwrap();
+    let branches = git::list_branches_complete(&repo).unwrap();
     assert!(branches.iter().find(|b| b.name == "main").unwrap().is_head);
     assert!(
         !branches
@@ -265,14 +265,14 @@ fn delete_branch_removes_it() {
     repo.branch("to-delete", &repo.find_commit(head).unwrap(), false)
         .unwrap();
 
-    assert!(git::list_branches(&repo)
+    assert!(git::list_branches_complete(&repo)
         .unwrap()
         .iter()
         .any(|b| b.name == "to-delete"));
 
     git::delete_branch(&repo, "to-delete").unwrap();
 
-    assert!(!git::list_branches(&repo)
+    assert!(!git::list_branches_complete(&repo)
         .unwrap()
         .iter()
         .any(|b| b.name == "to-delete"));
@@ -298,7 +298,7 @@ fn a_failed_worktree_removal_reports_what_git_said() {
         "the error should carry git's own stderr, got: {err}"
     );
     assert!(
-        git::list_branches(&repo)
+        git::list_branches_complete(&repo)
             .unwrap()
             .iter()
             .any(|b| b.name == "orphan"),
@@ -345,13 +345,13 @@ fn a_branch_merged_through_a_merge_commits_second_parent_counts_as_merged() {
     )
     .unwrap();
 
-    let side = git::list_branches(&repo)
+    let side = git::list_branches_complete(&repo)
         .unwrap()
         .into_iter()
         .find(|b| b.name == "side")
         .expect("side branch is listed");
     assert!(
-        side.is_merged,
+        side.is_merged == Some(true),
         "reachable through the merge's second parent, so deleting it loses nothing"
     );
 }
@@ -364,12 +364,15 @@ fn a_branch_sitting_exactly_on_head_is_merged() {
     repo.branch("same-spot", &repo.find_commit(head).unwrap(), false)
         .unwrap();
 
-    let b = git::list_branches(&repo)
+    let b = git::list_branches_complete(&repo)
         .unwrap()
         .into_iter()
         .find(|b| b.name == "same-spot")
         .unwrap();
-    assert!(b.is_merged, "nothing on it that HEAD does not already have");
+    assert!(
+        b.is_merged == Some(true),
+        "nothing on it that HEAD does not already have"
+    );
     assert!(
         !b.is_head,
         "it is not the checked-out branch, just the same commit"
@@ -383,14 +386,14 @@ fn with_a_detached_head_no_branch_claims_to_be_head() {
     let head = repo.head().unwrap().target().unwrap();
     repo.set_head_detached(head).unwrap();
 
-    let branches = git::list_branches(&repo).unwrap();
+    let branches = git::list_branches_complete(&repo).unwrap();
     assert!(!branches.is_empty(), "branches are still listed");
     assert!(
         branches.iter().all(|b| !b.is_head),
         "HEAD is not on a branch, so none of them is it"
     );
     assert!(
-        branches.iter().any(|b| b.is_merged),
+        branches.iter().any(|b| b.is_merged == Some(true)),
         "reachability still works from a detached HEAD"
     );
 }

@@ -81,13 +81,32 @@ fn draw_working_modal(frame: &mut Frame, w: &Working) {
     );
 }
 
-fn draw_title<G: GitOperations>(frame: &mut Frame, area: Rect, app: &App<G>) {
+fn draw_title<G: GitOperations + Send + 'static>(frame: &mut Frame, area: Rect, app: &App<G>) {
     let total = app.branches.len();
     let pos = if total == 0 { 0 } else { app.cursor + 1 };
     let mut spans = vec![Span::styled(
         format!(" git-branch-manager   {pos}/{total}"),
         Style::default().add_modifier(Modifier::BOLD),
     )];
+    if app.is_scanning() {
+        // The list is already usable; this says the merged-status column is still
+        // filling in, and that the tool has not simply frozen.
+        let glyph = SPINNER[(app.scanned_commits / 10_000) % SPINNER.len()];
+        let walked = match app.scanned_commits {
+            0 => String::new(),
+            n => format!(" ({} commits)", thousands(n)),
+        };
+        spans.push(Span::styled(
+            format!("   {glyph} finding merged branches{walked}"),
+            Style::default().fg(Color::Cyan),
+        ));
+    } else if let Some(why) = &app.scan_failed {
+        spans.push(Span::styled(
+            format!("   ! could not work out merged branches: {why}"),
+            Style::default().fg(Color::Red),
+        ));
+    }
+
     if let UpdateState::Available(version) = &app.update {
         spans.push(Span::styled(
             format!("   ● {version} available — press u to update"),
@@ -95,6 +114,19 @@ fn draw_title<G: GitOperations>(frame: &mut Frame, area: Rect, app: &App<G>) {
         ));
     }
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// 1234567 -> "1,234,567". A bare commit count in the millions is unreadable.
+fn thousands(n: usize) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 fn draw_list<G: GitOperations + Send + 'static>(frame: &mut Frame, area: Rect, app: &mut App<G>) {
@@ -136,7 +168,9 @@ fn render_row<G: GitOperations>(app: &App<G>, i: usize) -> ListItem<'static> {
             Style::default().fg(Color::Cyan),
         ));
     }
-    if !b.is_merged && !b.is_head {
+    // Nothing is said while merged status is unknown: an empty space reads as
+    // "not yet known", where a label would read as a fact.
+    if b.is_merged == Some(false) && !b.is_head {
         spans.push(Span::styled(
             "  (unmerged — needs force)",
             Style::default().fg(Color::Yellow),
