@@ -1,6 +1,20 @@
 # Changelog
 
 All notable changes to this project are documented here.
+## [0.9.1] - 2026-11-30
+
+
+### ⚡ Performance
+
+- Bound the merged-branch walk by how far back branches reach
+
+
+### 📝 Documentation
+
+- Put Install at the top of the README
+
+
+
 ## [0.9.0] - 2026-11-30
 
 
