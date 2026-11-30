@@ -11,43 +11,6 @@ local git branches. It understands the difference between a safe delete
 before anything destructive, and handles branches checked out in worktrees by
 removing the worktree first.
 
-## Features
-
-- Browse all local branches in a scrolling, paged list that never overflows the
-  terminal — works the same with 5 branches or 500.
-- **Switch** to the branch under the cursor. The checkout is a safe one: it is
-  refused rather than overwriting uncommitted work.
-- Switching to a branch that lives in a **worktree** exits and prints that
-  worktree's path, so a shell wrapper can `cd` into it (see [Usage](#usage)).
-- Multi-select branches and delete them in a batch.
-- Merged branches are deleted immediately; **not-fully-merged** branches are
-  collected into a single confirmation prompt before force-deletion.
-- Branches checked out in a **worktree** are detected and marked; deleting one
-  removes the worktree first, then the branch.
-- Deletion runs off the event loop behind a progress spinner: removing a large
-  worktree can take a while, and the UI keeps drawing instead of looking frozen.
-- The branch list appears immediately, even in a repository with a very deep
-  history; merged status fills in behind it (see [Startup](#startup)).
-- The current branch (`HEAD`) is shown but protected from deletion.
-- Notices when a newer release exists and can install it in place, after asking
-  (see [Staying up to date](#staying-up-to-date)).
-
-## Keybindings
-
-| Key | Action |
-| --- | --- |
-| `↑` / `k`, `↓` / `j` | Move cursor |
-| `PgUp` / `PgDn` | Page up / down |
-| `Home` / `End` | Jump to first / last branch |
-| `Space` | Toggle selection |
-| `Enter` / `s` | Switch to the branch under the cursor, then exit |
-| `d` | Delete selected (or the branch under the cursor) |
-| `r` | Refresh the branch list |
-| `u` | Update to a newer release, when one is available |
-| `q` / `Esc` | Quit |
-
-In the confirmation prompt: `y` to proceed, `n` / `Esc` to cancel.
-
 ## Install
 
 ### Quick install
@@ -198,6 +161,43 @@ native build:
 - **Windows (MSVC)**: the "Desktop development with C++" workload (provides
   `cl.exe`, `link.exe`, and the Windows SDK).
 - **Windows (GNU)**: a MinGW-w64 toolchain on `PATH` (e.g. `scoop install mingw`).
+
+## Features
+
+- Browse all local branches in a scrolling, paged list that never overflows the
+  terminal — works the same with 5 branches or 500.
+- **Switch** to the branch under the cursor. The checkout is a safe one: it is
+  refused rather than overwriting uncommitted work.
+- Switching to a branch that lives in a **worktree** exits and prints that
+  worktree's path, so a shell wrapper can `cd` into it (see [Usage](#usage)).
+- Multi-select branches and delete them in a batch.
+- Merged branches are deleted immediately; **not-fully-merged** branches are
+  collected into a single confirmation prompt before force-deletion.
+- Branches checked out in a **worktree** are detected and marked; deleting one
+  removes the worktree first, then the branch.
+- Deletion runs off the event loop behind a progress spinner: removing a large
+  worktree can take a while, and the UI keeps drawing instead of looking frozen.
+- The branch list appears immediately, even in a repository with a very deep
+  history; merged status fills in behind it (see [Startup](#startup)).
+- The current branch (`HEAD`) is shown but protected from deletion.
+- Notices when a newer release exists and can install it in place, after asking
+  (see [Staying up to date](#staying-up-to-date)).
+
+## Keybindings
+
+| Key | Action |
+| --- | --- |
+| `↑` / `k`, `↓` / `j` | Move cursor |
+| `PgUp` / `PgDn` | Page up / down |
+| `Home` / `End` | Jump to first / last branch |
+| `Space` | Toggle selection |
+| `Enter` / `s` | Switch to the branch under the cursor, then exit |
+| `d` | Delete selected (or the branch under the cursor) |
+| `r` | Refresh the branch list |
+| `u` | Update to a newer release, when one is available |
+| `q` / `Esc` | Quit |
+
+In the confirmation prompt: `y` to proceed, `n` / `Esc` to cancel.
 
 ## Usage
 
