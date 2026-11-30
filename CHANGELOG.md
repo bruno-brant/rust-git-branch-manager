@@ -1,6 +1,15 @@
 # Changelog
 
 All notable changes to this project are documented here.
+## [0.9.0] - 2026-11-30
+
+
+### ✨ Features
+
+- Show the branch list before the history scan finishes
+
+
+
 ## [0.8.0] - 2026-11-26
 
 
