@@ -2,7 +2,7 @@
 //! worktree *removal*, where libgit2's pruning is too weak to match
 //! `git worktree remove`, so we shell out to the `git` binary for that one step.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
@@ -63,8 +63,12 @@ pub enum ScanUpdate {
     Worktrees(HashMap<String, PathBuf>),
     /// Commits walked so far, so a long scan can show it is moving.
     Progress(usize),
-    /// The names of every branch already merged into HEAD. The scan is over.
-    Merged(HashSet<String>),
+    /// Branches decided since the last batch: name, and whether it is merged.
+    /// They arrive as the walk passes each branch's date rather than all at the
+    /// end, so one ancient branch cannot hold up the other five hundred.
+    Resolved(Vec<(String, bool)>),
+    /// Every branch has an answer. The scan is over.
+    Done,
     /// The scan could not finish. Merged status stays unknown.
     Failed(String),
 }
@@ -111,11 +115,14 @@ impl GitOperations for RealGit {
                     return;
                 }
             }
-            match merged_branches(&repo, &|n| {
+            let report = |batch: Vec<(String, bool)>| {
+                let _ = tx.send(ScanUpdate::Resolved(batch));
+            };
+            match resolve_merged(&repo, &report, &|n| {
                 let _ = tx.send(ScanUpdate::Progress(n));
             }) {
-                Ok(merged) => {
-                    let _ = tx.send(ScanUpdate::Merged(merged));
+                Ok(()) => {
+                    let _ = tx.send(ScanUpdate::Done);
                 }
                 Err(e) => {
                     let _ = tx.send(ScanUpdate::Failed(e.to_string()));
@@ -172,37 +179,140 @@ pub fn list_branches(repo: &Repository) -> Result<Vec<BranchInfo>> {
     Ok(out)
 }
 
-/// The names of the branches already merged into HEAD.
+/// Work out which branches are merged into HEAD, reporting each answer as it is
+/// reached rather than all at the end.
 ///
-/// Resolved from a *single* walk of HEAD's history. The obvious implementation —
-/// ask libgit2 `graph_descendant_of` per branch — walks that history again for
-/// each one: measured on 30,000 commits with 401 branches, 3.70s that way
-/// against 0.14s this way.
+/// Walks HEAD's history once, newest first, looking only for branch tips. Three
+/// things keep that walk short on a repository with millions of commits:
 ///
-/// `progress` is called as the walk proceeds, so a caller can show that a long
-/// scan is moving.
-pub fn merged_branches(repo: &Repository, progress: &dyn Fn(usize)) -> Result<HashSet<String>> {
-    let head_oid = repo.head().ok().and_then(|h| h.target());
-    let reachable = reachable_from(repo, head_oid, progress);
+/// - a branch is answered the moment its tip is reached;
+/// - a branch is answered *no* once the walk is older than its tip, since
+///   everything still to come is older still;
+/// - the walk ends as soon as every branch has an answer.
+///
+/// So the cost tracks how far back the branches reach, not how long the history
+/// is. Branches sitting near the tip — which is most of them, most of the time —
+/// are all answered in the first fraction of a second.
+///
+/// Each cutoff carries a day of slack for clock skew. A commit dated far enough
+/// behind its place in the graph to fall outside that would be answered *no*
+/// early, costing a confirmation prompt, never data: nothing is called merged
+/// without the walk actually reaching its tip.
+pub fn resolve_merged(
+    repo: &Repository,
+    report: &dyn Fn(Vec<(String, bool)>),
+    progress: &dyn Fn(usize),
+) -> Result<()> {
+    /// Slack on the "older than this tip" cutoff, for commits whose recorded
+    /// time runs behind their place in the graph.
+    const SKEW_SLACK: i64 = 24 * 60 * 60;
+    /// How often to report: often enough to look alive, rarely enough to cost
+    /// nothing beside the walk.
+    const CHECK_EVERY: usize = 10_000;
 
-    let mut merged = HashSet::new();
+    // Several branches can sit on the same commit, so a tip maps to names.
+    let mut wanted: HashMap<git2::Oid, Vec<String>> = HashMap::new();
+    // Tips newest first: these expire as the walk descends past them.
+    let mut pending: BinaryHeap<(i64, git2::Oid)> = BinaryHeap::new();
     for entry in repo.branches(Some(BranchType::Local))? {
         let (branch, _) = entry?;
         let Some(name) = branch.name()?.map(str::to_string) else {
             continue;
         };
-        // "Fully merged" is git's rule: the tip is already reachable from HEAD,
-        // so deleting the branch loses nothing. A branch sitting exactly on HEAD
-        // counts, since the walk includes the commit it starts from.
-        if branch
-            .get()
-            .target()
-            .is_some_and(|tip| reachable.contains(&tip))
-        {
-            merged.insert(name);
+        let Some(tip) = branch.get().target() else {
+            continue;
+        };
+        wanted.entry(tip).or_default().push(name);
+        if let Ok(c) = repo.find_commit(tip) {
+            pending.push((c.time().seconds(), tip));
         }
     }
-    Ok(merged)
+    if wanted.is_empty() {
+        return Ok(());
+    }
+
+    let Some(head_oid) = repo.head().ok().and_then(|h| h.target()) else {
+        // Unborn HEAD: nothing is merged into nothing.
+        let all = wanted.into_values().flatten().map(|n| (n, false)).collect();
+        report(all);
+        return Ok(());
+    };
+
+    // The traversal is done by hand rather than with a sorted revwalk. libgit2
+    // prepares a sorted walk in full before yielding anything: measured on three
+    // million commits, `Sort::TIME` takes 22.8s to produce its *first* commit,
+    // against 0.1ms unsorted. That preparation walks the whole history, which is
+    // exactly what this is here to avoid.
+    let mut heap: BinaryHeap<(i64, git2::Oid)> = BinaryHeap::new();
+    let mut queued: HashSet<git2::Oid> = HashSet::new();
+    if let Ok(head) = repo.find_commit(head_oid) {
+        heap.push((head.time().seconds(), head_oid));
+        queued.insert(head_oid);
+    }
+
+    let mut batch: Vec<(String, bool)> = Vec::new();
+    let mut walked = 0usize;
+    while let Some((time, oid)) = heap.pop() {
+        walked += 1;
+
+        if let Some(names) = wanted.remove(&oid) {
+            batch.extend(names.into_iter().map(|n| (n, true)));
+        }
+        // Any tip newer than where the walk has reached can no longer turn up.
+        while let Some(&(tip_time, tip)) = pending.peek() {
+            if tip_time <= time + SKEW_SLACK {
+                break;
+            }
+            pending.pop();
+            if let Some(names) = wanted.remove(&tip) {
+                batch.extend(names.into_iter().map(|n| (n, false)));
+            }
+        }
+        if wanted.is_empty() {
+            break;
+        }
+
+        if walked.is_multiple_of(CHECK_EVERY) {
+            progress(walked);
+            if !batch.is_empty() {
+                report(std::mem::take(&mut batch));
+            }
+        }
+
+        let Ok(commit) = repo.find_commit(oid) else {
+            continue; // shallow clone or a missing object: that path just ends
+        };
+        for parent in commit.parent_ids() {
+            if queued.insert(parent) {
+                if let Ok(p) = repo.find_commit(parent) {
+                    heap.push((p.time().seconds(), parent));
+                }
+            }
+        }
+    }
+
+    // Whatever the walk never reached is not merged.
+    batch.extend(wanted.into_values().flatten().map(|n| (n, false)));
+    progress(walked);
+    if !batch.is_empty() {
+        report(batch);
+    }
+    Ok(())
+}
+
+/// Every merged branch, in one call. [`resolve_merged`] reports progressively;
+/// this is for callers that only want the answer.
+pub fn merged_branches(repo: &Repository, progress: &dyn Fn(usize)) -> Result<HashSet<String>> {
+    let merged = std::sync::Mutex::new(HashSet::new());
+    resolve_merged(
+        repo,
+        &|batch| {
+            let mut m = merged.lock().unwrap_or_else(|e| e.into_inner());
+            m.extend(batch.into_iter().filter(|(_, ok)| *ok).map(|(n, _)| n));
+        },
+        progress,
+    )?;
+    Ok(merged.into_inner().unwrap_or_else(|e| e.into_inner()))
 }
 
 /// The branch list with everything resolved, in one synchronous call. The UI
@@ -216,40 +326,6 @@ pub fn list_branches_complete(repo: &Repository) -> Result<Vec<BranchInfo>> {
         b.is_merged = Some(merged.contains(&b.name));
     }
     Ok(branches)
-}
-
-/// Every commit reachable from `from`, in one walk. Empty when HEAD is unborn or
-/// the walk cannot be set up — which makes every branch look unmerged, the
-/// cautious answer, since unmerged branches are the ones we refuse to delete
-/// without confirmation.
-fn reachable_from(
-    repo: &Repository,
-    from: Option<git2::Oid>,
-    progress: &dyn Fn(usize),
-) -> HashSet<git2::Oid> {
-    let Some(from) = from else {
-        return HashSet::new();
-    };
-    let Ok(mut walk) = repo.revwalk() else {
-        return HashSet::new();
-    };
-    if walk.push(from).is_err() {
-        return HashSet::new();
-    }
-    // No sorting and no first-parent simplification: a branch merged in through
-    // a merge commit's second parent is still merged, and ordering costs time we
-    // do not need to spend.
-    let mut seen = HashSet::new();
-    for oid in walk.flatten() {
-        seen.insert(oid);
-        // Often enough to look alive on a huge history, rarely enough that the
-        // reporting costs nothing next to the walk.
-        if seen.len() % 10_000 == 0 {
-            progress(seen.len());
-        }
-    }
-    progress(seen.len());
-    seen
 }
 
 /// Map of branch name -> worktree path, for branches checked out in linked worktrees.

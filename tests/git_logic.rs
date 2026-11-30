@@ -397,3 +397,131 @@ fn with_a_detached_head_no_branch_claims_to_be_head() {
         "reachability still works from a detached HEAD"
     );
 }
+
+#[test]
+fn the_walk_stops_once_every_branch_has_an_answer() {
+    let tmp = TempDir::new();
+    let repo = init_repo(&tmp.path);
+
+    // A hundred commits of history, with every branch sitting near the tip —
+    // the shape of a real repository, where people branch off recent work.
+    let mut tips = Vec::new();
+    for i in 0..100 {
+        write_file(&tmp.path, "a.txt", &format!("rev {i}"));
+        tips.push(commit_all(&repo, &format!("commit {i}")));
+    }
+    for (n, tip) in [("near-tip", tips[99]), ("also-near", tips[95])] {
+        repo.branch(n, &repo.find_commit(tip).unwrap(), false)
+            .unwrap();
+    }
+
+    let walked = std::cell::Cell::new(0usize);
+    let merged = git::merged_branches(&repo, &|n| walked.set(n)).unwrap();
+
+    assert!(merged.contains("near-tip") && merged.contains("also-near"));
+    assert!(
+        walked.get() < 50,
+        "the walk should stop once the branches are answered, not run the whole \
+         history: it visited {} of 101 commits",
+        walked.get()
+    );
+}
+
+#[test]
+fn a_branch_off_the_trunk_is_answered_without_walking_past_it() {
+    let tmp = TempDir::new();
+    let repo = init_repo(&tmp.path);
+    let base = repo.head().unwrap().target().unwrap();
+
+    // An unmerged branch, then more trunk on top of where it forked.
+    repo.branch("side", &repo.find_commit(base).unwrap(), false)
+        .unwrap();
+    repo.set_head("refs/heads/side").unwrap();
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+    write_file(&tmp.path, "side.txt", "work");
+    commit_all(&repo, "side work");
+
+    repo.set_head("refs/heads/main").unwrap();
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+    for i in 0..50 {
+        write_file(&tmp.path, "a.txt", &format!("trunk {i}"));
+        commit_all(&repo, &format!("trunk {i}"));
+    }
+
+    let merged = git::merged_branches(&repo, &|_| {}).unwrap();
+    assert!(
+        !merged.contains("side"),
+        "its tip is not in HEAD's history, so it is not merged"
+    );
+    assert!(
+        merged.contains("main"),
+        "HEAD's own branch is merged into itself"
+    );
+}
+
+/// Commit with an explicit timestamp, so a test can place work in time.
+fn commit_all_at(repo: &Repository, msg: &str, epoch_secs: i64) -> git2::Oid {
+    let when = git2::Time::new(epoch_secs, 0);
+    let sig = Signature::new("test", "test@example.com", &when).unwrap();
+    let mut index = repo.index().unwrap();
+    index
+        .add_all(["*"].iter(), git2::IndexAddOption::DEFAULT, None)
+        .unwrap();
+    index.write().unwrap();
+    let tree_id = index.write_tree().unwrap();
+    let tree = repo.find_tree(tree_id).unwrap();
+    let parents = match repo.head() {
+        Ok(h) => vec![repo.find_commit(h.target().unwrap()).unwrap()],
+        Err(_) => vec![],
+    };
+    let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
+    repo.commit(Some("HEAD"), &sig, &sig, msg, &tree, &parent_refs)
+        .unwrap()
+}
+
+#[test]
+fn a_branch_newer_than_head_is_answered_without_walking_the_history() {
+    let tmp = TempDir::new();
+    let repo = Repository::init(&tmp.path).unwrap();
+    repo.set_head("refs/heads/main").ok();
+
+    // A hundred commits of trunk, all dated 2020.
+    const Y2020: i64 = 1_577_836_800;
+    write_file(&tmp.path, "a.txt", "start");
+    commit_all_at(&repo, "initial", Y2020);
+    for i in 0..100 {
+        write_file(&tmp.path, "a.txt", &format!("trunk {i}"));
+        commit_all_at(&repo, &format!("trunk {i}"), Y2020 + i);
+    }
+
+    // A branch off that trunk carrying work dated years later, never merged back.
+    const Y2026: i64 = 1_767_225_600;
+    let base = repo.head().unwrap().target().unwrap();
+    repo.branch("later", &repo.find_commit(base).unwrap(), false)
+        .unwrap();
+    repo.set_head("refs/heads/later").unwrap();
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+    write_file(&tmp.path, "later.txt", "work");
+    commit_all_at(&repo, "much later work", Y2026);
+    repo.set_head("refs/heads/main").unwrap();
+    repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force()))
+        .unwrap();
+
+    let walked = std::cell::Cell::new(0usize);
+    let merged = git::merged_branches(&repo, &|n| walked.set(n)).unwrap();
+
+    assert!(
+        !merged.contains("later"),
+        "its work is not in HEAD's history"
+    );
+    assert!(
+        walked.get() <= 3,
+        "a branch dated after everything in HEAD's history cannot be found by \
+         walking backwards, so it should be answered at once rather than after \
+         the whole history: {} commits visited",
+        walked.get()
+    );
+}

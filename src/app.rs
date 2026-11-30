@@ -511,9 +511,19 @@ impl<G: GitOperations + Send + 'static> App<G> {
                     }
                 }
                 Ok(ScanUpdate::Progress(n)) => self.scanned_commits = n,
-                Ok(ScanUpdate::Merged(merged)) => {
+                Ok(ScanUpdate::Resolved(batch)) => {
+                    // Answers arrive in batches as the walk passes each branch's
+                    // date, so the column fills in rather than flipping at the end.
+                    for (name, merged) in batch {
+                        if let Some(b) = self.branches.iter_mut().find(|b| b.name == name) {
+                            b.is_merged = Some(merged);
+                        }
+                    }
+                }
+                Ok(ScanUpdate::Done) => {
+                    // Anything the scan never spoke about is not merged.
                     for b in &mut self.branches {
-                        b.is_merged = Some(merged.contains(&b.name));
+                        b.is_merged.get_or_insert(false);
                     }
                     self.scan = None;
                     return;
@@ -829,13 +839,13 @@ mod tests {
                 .iter()
                 .filter_map(|b| b.worktree.clone().map(|p| (b.name.clone(), p)))
                 .collect();
-            let merged = branches
+            let merged: Vec<(String, bool)> = branches
                 .iter()
-                .filter(|b| b.is_merged == Some(true))
-                .map(|b| b.name.clone())
+                .map(|b| (b.name.clone(), b.is_merged == Some(true)))
                 .collect();
             let _ = tx.send(ScanUpdate::Worktrees(worktrees));
-            let _ = tx.send(ScanUpdate::Merged(merged));
+            let _ = tx.send(ScanUpdate::Resolved(merged));
+            let _ = tx.send(ScanUpdate::Done);
             rx
         }
         fn delete_branch(&self, name: &str) -> Result<()> {

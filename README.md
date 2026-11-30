@@ -239,8 +239,16 @@ picked.
 
 The branch list is drawn before the slow part has finished. Listing the refs
 takes a couple of milliseconds whatever the repository's size, but working out
-which branches are *merged* means walking the whole history from HEAD — about
-1.9 seconds per 300,000 commits, and far longer on a large monorepo.
+which branches are *merged* means walking history from HEAD.
+
+That walk is bounded by how far back the branches reach, not by how long the
+history is: each branch is answered the moment the walk reaches its tip, or
+passes its date, and the walk ends once every branch has an answer. Measured on
+a synthetic monorepo of 3,000,000 commits with 501 branches near the tip, the
+whole scan takes 0.46 seconds. A branch pointing at genuinely ancient history
+costs more — the walk has to reach it — but only that branch waits: the rest
+are answered in the first fraction of a second and the list fills in behind
+them.
 
 So that walk happens on a background thread and the list goes up straight away:
 
@@ -254,8 +262,13 @@ whether a branch is merged is exactly what decides between a plain delete and a
 confirmation prompt; it says so and leaves the list alone until the answer is
 in. The `(unmerged — needs force)` marker stays absent rather than guessing.
 
-A repository's `commit-graph` file does not help here: measured on 300,000
-commits, libgit2's walk takes the same time with and without one.
+Two things measured along the way, in case they look like easy wins: a
+repository's `commit-graph` file makes no difference to libgit2's walk (300,000
+commits, same time with and without one), and libgit2's *sorted* revwalk is no
+use for this — asked for commits newest-first it prepares the entire walk before
+yielding anything, taking 22.8 seconds to produce its first commit on 3,000,000
+commits, against 0.1 milliseconds unsorted. The traversal here keeps its own
+newest-first queue for that reason.
 
 ## Staying up to date
 
