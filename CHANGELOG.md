@@ -1,6 +1,20 @@
 # Changelog
 
 All notable changes to this project are documented here.
+## [0.10.0] - 2026-12-17
+
+
+### 💥 Breaking
+
+- Rename the tool to gibrama
+
+
+### 🔧 Miscellaneous
+
+- Finish the rename without leaving manual steps
+
+
+
 ## [0.9.1] - 2026-11-30
 
 
