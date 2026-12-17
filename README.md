@@ -11,11 +11,6 @@ switching to, and bulk-deleting local git branches. It understands the differenc
 before anything destructive, and handles branches checked out in worktrees by
 removing the worktree first.
 
-> Until v0.10.0 this was called `git-branch-manager`. An install from before
-> the rename can still upgrade itself — that release publishes its assets under
-> both names — and it lands as `gibrama` from the next one on. The old
-> `GBM_`-prefixed environment variables are still honoured.
-
 ## Install
 
 ### Quick install

@@ -26,6 +26,15 @@ fn main() -> Result<()> {
 
     // A previous update on Windows may have left the old image beside the new one.
     gibrama::update::clean_after_update();
+    // An install that upgraded across the rename is still in a file called
+    // git-branch-manager. Put it under the new name so `gibrama` works, and say
+    // so once, since the command they just typed is about to stop existing.
+    if let Some(moved) = gibrama::update::migrate_old_name() {
+        eprintln!(
+            "renamed this install to {} — run it as `gibrama` from now on",
+            moved.display()
+        );
+    }
     app.start_update_check();
 
     let mut terminal = setup_terminal()?;

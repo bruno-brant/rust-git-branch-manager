@@ -319,6 +319,47 @@ pub fn clean_after_update() {
     }
 }
 
+/// The name this tool had before it was renamed to gibrama.
+const OLD_NAME: &str = "git-branch-manager";
+
+/// Move an install that still carries the old name onto the new one.
+///
+/// Versions up to 0.9.1 updated themselves in place, so a copy that upgraded
+/// across the rename ends up being this build sitting in a file called
+/// `git-branch-manager`. Left alone, typing `gibrama` would not work until
+/// someone renamed the file by hand. So it renames itself, once.
+///
+/// Returns where it moved to, for a line on stderr saying so. Does nothing if
+/// the name is already right, if something is already called `gibrama` beside
+/// it, or if the directory will not have it — a rename that cannot happen is
+/// not worth failing a startup over.
+pub fn migrate_old_name() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    migrate_name_at(&exe)
+}
+
+/// The body of [`migrate_old_name`], against an explicit path so it can be
+/// tested without renaming the test runner.
+pub fn migrate_name_at(exe: &Path) -> Option<PathBuf> {
+    let suffix = if cfg!(windows) { ".exe" } else { "" };
+    let old = format!("{OLD_NAME}{suffix}");
+    if exe.file_name()? != old.as_str() {
+        return None;
+    }
+    // cargo tracks what it installed by name; renaming behind its back would
+    // leave it describing a file that is no longer there.
+    if exe.components().any(|c| c.as_os_str() == ".cargo") {
+        return None;
+    }
+
+    let target = exe.with_file_name(format!("gibrama{suffix}"));
+    if target.exists() {
+        return None; // already migrated, or something else lives there
+    }
+    fs::rename(exe, &target).ok()?;
+    Some(target)
+}
+
 /// Download `version`, check it against the published sums, and swap it in.
 /// `progress` is called with each step so the UI can say what is happening.
 pub fn install(version: &str, progress: &dyn Fn(&str)) -> Result<()> {
@@ -549,6 +590,84 @@ DEF456 *gibrama-v0.5.0-windows-x86_64.zip
         std::env::remove_var("GBM_BASE_URL");
         std::env::remove_var("GIBRAMA_BASE_URL");
         assert_eq!(url, "file:///new");
+    }
+
+    #[test]
+    fn an_install_under_the_old_name_renames_itself() {
+        let dir = std::env::temp_dir().join(format!("gibrama-migrate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join(if cfg!(windows) {
+            "git-branch-manager.exe"
+        } else {
+            "git-branch-manager"
+        });
+        fs::write(&old, b"the new build, under the old name").unwrap();
+
+        let moved = migrate_name_at(&old).expect("it should move");
+
+        assert_eq!(
+            moved.file_name().unwrap(),
+            if cfg!(windows) {
+                "gibrama.exe"
+            } else {
+                "gibrama"
+            }
+        );
+        assert!(!old.exists(), "the old name should be gone, not duplicated");
+        assert_eq!(
+            fs::read(&moved).unwrap(),
+            b"the new build, under the old name"
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn an_install_already_called_gibrama_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("gibrama-nomigrate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join(if cfg!(windows) {
+            "gibrama.exe"
+        } else {
+            "gibrama"
+        });
+        fs::write(&exe, b"already fine").unwrap();
+        assert_eq!(migrate_name_at(&exe), None);
+        assert!(exe.exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn migrating_does_not_clobber_an_existing_gibrama() {
+        let dir = std::env::temp_dir().join(format!("gibrama-both-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let suffix = if cfg!(windows) { ".exe" } else { "" };
+        let old = dir.join(format!("git-branch-manager{suffix}"));
+        let new = dir.join(format!("gibrama{suffix}"));
+        fs::write(&old, b"old file").unwrap();
+        fs::write(&new, b"the one already installed").unwrap();
+
+        assert_eq!(
+            migrate_name_at(&old),
+            None,
+            "it must not overwrite what is there"
+        );
+        assert_eq!(fs::read(&new).unwrap(), b"the one already installed");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_cargo_install_is_left_to_cargo() {
+        let dir = std::env::temp_dir()
+            .join(format!("gibrama-cargo-{}", std::process::id()))
+            .join(".cargo")
+            .join("bin");
+        fs::create_dir_all(&dir).unwrap();
+        let suffix = if cfg!(windows) { ".exe" } else { "" };
+        let old = dir.join(format!("git-branch-manager{suffix}"));
+        fs::write(&old, b"cargo put this here").unwrap();
+        assert_eq!(migrate_name_at(&old), None);
+        assert!(old.exists());
+        fs::remove_dir_all(dir.parent().unwrap().parent().unwrap()).ok();
     }
 
     #[test]
