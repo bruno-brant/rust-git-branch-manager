@@ -241,7 +241,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "git-branch-manager"
+name = "gibrama"
 version = "0.9.1"
 dependencies = [
  "anyhow",

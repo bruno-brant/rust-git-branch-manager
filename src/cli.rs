@@ -30,7 +30,7 @@ where
 /// The line `-v` prints: the usual `name version` shape, so `--version | cut`
 /// and friends behave the way they do for every other tool.
 pub fn version_line() -> String {
-    format!("git-branch-manager {}", crate::update::CURRENT)
+    format!("gibrama {}", crate::update::CURRENT)
 }
 
 #[cfg(test)]
@@ -65,10 +65,7 @@ mod tests {
     #[test]
     fn the_printed_version_is_the_one_the_update_check_compares() {
         let line = version_line();
-        assert_eq!(
-            line,
-            format!("git-branch-manager {}", env!("CARGO_PKG_VERSION"))
-        );
+        assert_eq!(line, format!("gibrama {}", env!("CARGO_PKG_VERSION")));
         assert!(
             line.ends_with(crate::update::CURRENT),
             "a version printed here but not used there would make `-v` lie about updates"

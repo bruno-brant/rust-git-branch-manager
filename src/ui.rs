@@ -85,7 +85,7 @@ fn draw_title<G: GitOperations + Send + 'static>(frame: &mut Frame, area: Rect, 
     let total = app.branches.len();
     let pos = if total == 0 { 0 } else { app.cursor + 1 };
     let mut spans = vec![Span::styled(
-        format!(" git-branch-manager   {pos}/{total}"),
+        format!(" gibrama   {pos}/{total}"),
         Style::default().add_modifier(Modifier::BOLD),
     )];
     if app.is_scanning() {

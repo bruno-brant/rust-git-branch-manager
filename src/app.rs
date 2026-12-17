@@ -111,7 +111,7 @@ pub struct App<G: GitOperations> {
     pub should_quit: bool,
     /// Set when the user switched to a branch that lives in a linked worktree. A TUI
     /// cannot change its parent shell's directory, so we hand the path back to the
-    /// caller (see `main.rs`) to print on exit for a `cd "$(git-branch-manager)"` wrapper.
+    /// caller (see `main.rs`) to print on exit for a `cd "$(gibrama)"` wrapper.
     pub switch_to_worktree: Option<PathBuf>,
     /// Set when a checkout succeeded and the tool is exiting because of it, so
     /// the caller can say which branch you landed on.
@@ -1173,7 +1173,7 @@ mod tests {
         let guard = crate::update::ENV_LOCK
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        std::env::set_var("GBM_BASE_URL", "file:///nonexistent-gbm-release");
+        std::env::set_var("GIBRAMA_BASE_URL", "file:///nonexistent-gbm-release");
         guard
     }
 
@@ -1239,7 +1239,7 @@ mod tests {
             "a download that cannot succeed has to say so, got: {}",
             app.status
         );
-        std::env::remove_var("GBM_BASE_URL");
+        std::env::remove_var("GIBRAMA_BASE_URL");
     }
 
     #[test]
@@ -1262,7 +1262,7 @@ mod tests {
         assert!(app.should_quit, "Ctrl-C stays the escape hatch");
 
         wait_for_update(&mut app);
-        std::env::remove_var("GBM_BASE_URL");
+        std::env::remove_var("GIBRAMA_BASE_URL");
     }
 
     #[test]
@@ -1283,7 +1283,7 @@ mod tests {
             UpdateState::Idle,
             "nothing is claimed until it answers"
         );
-        std::env::remove_var("GBM_BASE_URL");
+        std::env::remove_var("GIBRAMA_BASE_URL");
     }
 
     #[test]

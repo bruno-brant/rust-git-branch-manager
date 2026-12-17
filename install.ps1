@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Install git-branch-manager on Windows.
+    Install gibrama on Windows.
 
 .DESCRIPTION
     Downloads the newest release, verifies its checksum when the release
@@ -8,7 +8,7 @@
     install.sh instead.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/bruno-brant/rust-git-branch-manager/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/bruno-brant/gibrama/main/install.ps1 | iex
 
 .EXAMPLE
     .\install.ps1 -Version v0.2.1 -Dir C:\tools
@@ -17,7 +17,7 @@
 [CmdletBinding()]
 param(
     [string] $Version,
-    [string] $Dir = (Join-Path $env:LOCALAPPDATA 'Programs\git-branch-manager')
+    [string] $Dir = (Join-Path $env:LOCALAPPDATA 'Programs\gibrama')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,8 +25,8 @@ $ErrorActionPreference = 'Stop'
 # GitHub refuses; and its progress bar makes Invoke-WebRequest crawl.
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $ProgressPreference = 'SilentlyContinue'
-$Repo = 'bruno-brant/rust-git-branch-manager'
-$Bin = 'git-branch-manager.exe'
+$Repo = 'bruno-brant/gibrama'
+$Bin = 'gibrama.exe'
 
 # Only an x86-64 build is published. Windows on ARM runs it under emulation, so
 # this is a warning rather than a refusal.
@@ -41,9 +41,9 @@ if (-not $Version) {
     $Version = (Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest").tag_name
 }
 
-$Asset = "git-branch-manager-$Version-windows-x86_64"
+$Asset = "gibrama-$Version-windows-x86_64"
 $Base = "https://github.com/$Repo/releases/download/$Version"
-Write-Host "Installing git-branch-manager $Version into $Dir"
+Write-Host "Installing gibrama $Version into $Dir"
 
 $tmp = (New-Item -ItemType Directory -Path (Join-Path $env:TEMP ("gbm-" + [guid]::NewGuid()))).FullName
 try {
@@ -86,7 +86,7 @@ finally {
 
 $onPath = ($env:PATH -split ';') -contains $Dir
 if ($onPath) {
-    Write-Host 'Run it from inside any git repository: git-branch-manager'
+    Write-Host 'Run it from inside any git repository: gibrama'
 }
 else {
     Write-Host ""
