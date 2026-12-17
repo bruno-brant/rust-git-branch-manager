@@ -5,7 +5,7 @@
 //! These link libgit2, so they require a working build toolchain. Run with:
 //!   cargo test --test git_logic
 
-use git_branch_manager::git;
+use gibrama::git;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

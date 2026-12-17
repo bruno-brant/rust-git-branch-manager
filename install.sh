@@ -1,7 +1,7 @@
 #!/bin/sh
-# Install git-branch-manager on macOS or Linux.
+# Install gibrama on macOS or Linux.
 #
-#   curl -fsSL https://raw.githubusercontent.com/bruno-brant/rust-git-branch-manager/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/bruno-brant/gibrama/main/install.sh | sh
 #
 # Options (when running the script directly, not through a pipe):
 #   --version vX.Y.Z   install a specific release instead of the newest
@@ -11,11 +11,11 @@
 
 set -eu
 
-REPO="bruno-brant/rust-git-branch-manager"
+REPO="bruno-brant/gibrama"
 # Overridable so the script can be tested, or pointed at a fork or mirror.
-BASE="${GBM_BASE_URL:-https://github.com/$REPO}"
-BIN="git-branch-manager"
-INSTALL_DIR="${GBM_INSTALL_DIR:-$HOME/.local/bin}"
+BASE="${GIBRAMA_BASE_URL:-${GBM_BASE_URL:-https://github.com/$REPO}}"
+BIN="gibrama"
+INSTALL_DIR="${GIBRAMA_INSTALL_DIR:-${GBM_INSTALL_DIR:-$HOME/.local/bin}}"
 VERSION=""
 
 say() { printf '%s\n' "$*"; }

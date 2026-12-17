@@ -14,7 +14,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  BIN_NAME: git-branch-manager
+  BIN_NAME: gibrama
 
 jobs:
   build:
@@ -148,9 +148,46 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      # The tool was called git-branch-manager until v0.10.0, and installs from
+      # before the rename look for assets under that name — and for a binary of
+      # that name inside them, so a renamed copy would download, verify, and
+      # then fail to unpack. These are rebuilt with the old layout so pressing
+      # `u` on an old install still works. Remove this step once v0.10.0 has
+      # been out long enough that nobody is still on an older one.
+      - name: Also publish under the pre-rename name
+        working-directory: artifacts
+        run: |
+          set -euo pipefail
+          old="git-branch-manager"
+          dest="$PWD"
+          for f in gibrama-*.tar.gz; do
+            [ -e "$f" ] || continue   # an unmatched glob is a filename, not a file
+            base="${f%.tar.gz}"
+            legacy="${old}-${base#gibrama-}"
+            tmp="$(mktemp -d)"
+            tar -xzf "$f" -C "$tmp"
+            mv "$tmp/$base" "$tmp/$legacy"
+            mv "$tmp/$legacy/gibrama" "$tmp/$legacy/$old"
+            tar -C "$tmp" -czf "${legacy}.tar.gz" "$legacy"
+            rm -rf "$tmp"
+          done
+          for f in gibrama-*.zip; do
+            [ -e "$f" ] || continue
+            base="${f%.zip}"
+            legacy="${old}-${base#gibrama-}"
+            tmp="$(mktemp -d)"
+            unzip -q "$f" -d "$tmp"
+            mv "$tmp/$base" "$tmp/$legacy"
+            mv "$tmp/$legacy/gibrama.exe" "$tmp/$legacy/${old}.exe"
+            (cd "$tmp" && zip -qr "$dest/${legacy}.zip" "$legacy")
+            rm -rf "$tmp"
+          done
+          ls -1
+
       # Published alongside the archives so a download can be checked against
       # something. Generated here, after every artifact has been collected, so
-      # the sums cover exactly what gets attached to the release.
+      # the sums cover exactly what gets attached to the release — the
+      # pre-rename copies included, since the old updater checks them too.
       - name: Generate checksums
         working-directory: artifacts
         run: |

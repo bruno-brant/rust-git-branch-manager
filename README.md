@@ -1,15 +1,20 @@
-# git-branch-manager
+# gibrama
 
-[![CI](https://github.com/bruno-brant/rust-git-branch-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/bruno-brant/rust-git-branch-manager/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/bruno-brant/rust-git-branch-manager?label=release)](https://github.com/bruno-brant/rust-git-branch-manager/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/bruno-brant/rust-git-branch-manager/total?label=downloads)](https://github.com/bruno-brant/rust-git-branch-manager/releases)
+[![CI](https://github.com/bruno-brant/gibrama/actions/workflows/ci.yml/badge.svg)](https://github.com/bruno-brant/gibrama/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/bruno-brant/gibrama?label=release)](https://github.com/bruno-brant/gibrama/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/bruno-brant/gibrama/total?label=downloads)](https://github.com/bruno-brant/gibrama/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-A keyboard-driven terminal UI (TUI) for browsing, switching to, and bulk-deleting
-local git branches. It understands the difference between a safe delete
+**gi**t **bra**nch **ma**nager. A keyboard-driven terminal UI (TUI) for browsing,
+switching to, and bulk-deleting local git branches. It understands the difference between a safe delete
 (`git branch -d`) and a force delete (`git branch -D`), asks for confirmation
 before anything destructive, and handles branches checked out in worktrees by
 removing the worktree first.
+
+> Until v0.10.0 this was called `git-branch-manager`. An install from before
+> the rename can still upgrade itself — that release publishes its assets under
+> both names — and it lands as `gibrama` from the next one on. The old
+> `GBM_`-prefixed environment variables are still honoured.
 
 ## Install
 
@@ -18,13 +23,13 @@ removing the worktree first.
 **macOS and Linux:**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/bruno-brant/rust-git-branch-manager/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bruno-brant/gibrama/main/install.sh | sh
 ```
 
 **Windows** (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/bruno-brant/rust-git-branch-manager/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/bruno-brant/gibrama/main/install.ps1 | iex
 ```
 
 The script picks the right build for your system, resolves the newest release,
@@ -33,7 +38,7 @@ on Windows). Pass `--version v0.2.1` or `--dir PATH` to override — which means
 running the script rather than piping it:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/bruno-brant/rust-git-branch-manager/main/install.sh
+curl -fsSLO https://raw.githubusercontent.com/bruno-brant/gibrama/main/install.sh
 less install.sh          # both of these pipe a remote script into a shell;
 sh install.sh --dir ~/bin  # downloading it first lets you read it before it runs
 ```
@@ -50,10 +55,10 @@ Assets are named by platform:
 
 | Platform | Asset | Requires |
 | --- | --- | --- |
-| Linux (x86-64) | `git-branch-manager-<version>-linux-x86_64.tar.gz` | glibc 2.34+ |
-| Linux (x86-64, static) | `git-branch-manager-<version>-linux-x86_64-static.tar.gz` | nothing |
-| Windows (x86-64) | `git-branch-manager-<version>-windows-x86_64.zip` | — |
-| macOS (Intel + Apple Silicon) | `git-branch-manager-<version>-macos-universal.tar.gz` | — |
+| Linux (x86-64) | `gibrama-<version>-linux-x86_64.tar.gz` | glibc 2.34+ |
+| Linux (x86-64, static) | `gibrama-<version>-linux-x86_64-static.tar.gz` | nothing |
+| Windows (x86-64) | `gibrama-<version>-windows-x86_64.zip` | — |
+| macOS (Intel + Apple Silicon) | `gibrama-<version>-macos-universal.tar.gz` | — |
 
 ### Which Linux build?
 
@@ -77,8 +82,8 @@ Every archive unpacks into a directory named after itself, holding the binary
 plus this README and the licence:
 
 ```
-git-branch-manager-v0.2.0-linux-x86_64-static/
-├── git-branch-manager
+gibrama-v0.2.0-linux-x86_64-static/
+├── gibrama
 ├── README.md
 └── LICENSE
 ```
@@ -86,19 +91,19 @@ git-branch-manager-v0.2.0-linux-x86_64-static/
 **Linux and macOS.** Set `ASSET` to the row you want from the table above:
 
 ```sh
-REPO=https://github.com/bruno-brant/rust-git-branch-manager
+REPO=https://github.com/bruno-brant/gibrama
 
 # Resolve the newest version. /releases/latest redirects to the tag page, so the
 # last path segment is the version — no API token and no rate limit.
 VERSION=$(basename "$(curl -fsSLo /dev/null -w '%{url_effective}' "$REPO/releases/latest")")
-ASSET=git-branch-manager-$VERSION-linux-x86_64-static
+ASSET=gibrama-$VERSION-linux-x86_64-static
 
 curl -fsSLO "$REPO/releases/download/$VERSION/$ASSET.tar.gz"
 tar xzf "$ASSET.tar.gz"
 
 mkdir -p ~/.local/bin
-mv "$ASSET/git-branch-manager" ~/.local/bin/
-chmod +x ~/.local/bin/git-branch-manager
+mv "$ASSET/gibrama" ~/.local/bin/
+chmod +x ~/.local/bin/gibrama
 ```
 
 To pin a specific version instead, replace the `VERSION=$(…)` line with
@@ -107,20 +112,20 @@ shortcut for the newest release — is no use here: it resolves the release but
 not the filename, and these filenames contain the version.
 
 That installs for one user; `~/.local/bin` has to be on your `PATH`. To install
-system-wide instead, use `sudo mv "$ASSET/git-branch-manager" /usr/local/bin/`.
+system-wide instead, use `sudo mv "$ASSET/gibrama" /usr/local/bin/`.
 
 **Windows** (PowerShell):
 
 ```powershell
-$Repo    = 'bruno-brant/rust-git-branch-manager'
+$Repo    = 'bruno-brant/gibrama'
 $Version = (Invoke-RestMethod "https://api.github.com/repos/$Repo/releases/latest").tag_name
-$Asset   = "git-branch-manager-$Version-windows-x86_64"
+$Asset   = "gibrama-$Version-windows-x86_64"
 
 Invoke-WebRequest -Uri "https://github.com/$Repo/releases/download/$Version/$Asset.zip" -OutFile "$Asset.zip"
 Expand-Archive -Path "$Asset.zip" -DestinationPath .
 ```
 
-Then move `$Asset\git-branch-manager.exe` into a directory on your `PATH`.
+Then move `$Asset\gibrama.exe` into a directory on your `PATH`.
 
 **macOS, one extra step.** These binaries are not code-signed or notarised. If
 you download through a browser, macOS marks the file as quarantined and refuses
@@ -128,7 +133,7 @@ to run it ("cannot be opened because the developer cannot be verified"). Clear
 the flag:
 
 ```sh
-xattr -d com.apple.quarantine ~/.local/bin/git-branch-manager
+xattr -d com.apple.quarantine ~/.local/bin/gibrama
 ```
 
 Downloading with `curl`, as above, does not set the quarantine flag, so this is
@@ -137,15 +142,15 @@ only needed for browser downloads.
 **Check it works** by running it inside any git repository:
 
 ```sh
-git-branch-manager
+gibrama
 ```
 
 Outside a repository it exits with `Error: not inside a git repository`, which
 is also a quick way to confirm the binary runs at all. `-v` works anywhere:
 
 ```sh
-git-branch-manager -v
-# git-branch-manager 0.7.0
+gibrama -v
+# gibrama 0.7.0
 ```
 
 ### From source
@@ -204,7 +209,7 @@ In the confirmation prompt: `y` to proceed, `n` / `Esc` to cancel.
 Run it from inside any git repository:
 
 ```sh
-git-branch-manager
+gibrama
 ```
 
 `-v` (or `--version`) prints the version and exits; it is the only argument the
@@ -225,9 +230,9 @@ and prints the worktree path on stdout. Wrap it in a shell function to make that
 a real `cd`:
 
 ```sh
-gbm() {
+gb() {
   local dir
-  dir=$(git-branch-manager) && [ -n "$dir" ] && cd "$dir"
+  dir=$(gibrama) && [ -n "$dir" ] && cd "$dir"
 }
 ```
 
@@ -253,7 +258,7 @@ them.
 So that walk happens on a background thread and the list goes up straight away:
 
 ```
- git-branch-manager   3/14   ⠙ finding merged branches (180,000 commits)
+ gibrama   3/14   ⠙ finding merged branches (180,000 commits)
 ```
 
 While that line is showing, the list is fully usable — move around, and press
@@ -304,12 +309,12 @@ proxy and credential configuration is honoured.
 | Linux on arm64, or any platform without a published asset | Refused, pointing at building from source |
 | Checksum does not match | Refused, and the installed binary is left untouched |
 
-Set `GBM_NO_UPDATE_CHECK=1` to switch the check off entirely. `GBM_BASE_URL`
+Set `GIBRAMA_NO_UPDATE_CHECK=1` to switch the check off entirely. `GIBRAMA_BASE_URL`
 overrides where releases are fetched from, which is what the tests point at a
 local fake release.
 
 The check and the update both write to the TUI only. Nothing about them touches
-stdout, so `cd "$(git-branch-manager)"` keeps working.
+stdout, so `cd "$(gibrama)"` keeps working.
 
 ## Development
 
@@ -386,14 +391,14 @@ for, and v0.7.0 had to be corrected by hand because of it.)
 builds every platform and attaches the archives to that run, publishing nothing.
 The publish job is skipped for anything but a tag push. Use it after changing
 the release workflow, since normal CI never exercises it; the archives are named
-after the branch (`git-branch-manager-main-linux-x86_64.tar.gz`) so they cannot
+after the branch (`gibrama-main-linux-x86_64.tar.gz`) so they cannot
 be mistaken for release assets.
 
 To confirm the glibc floor on the Linux build, download that run's
 `linux-x86_64` archive and check the highest version it demands:
 
 ```sh
-objdump -T git-branch-manager | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1
+objdump -T gibrama | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1
 # GLIBC_2.34
 ```
 
@@ -406,4 +411,4 @@ no binaries.
 
 Version numbers follow semver, where the "public API" of a binary is what users
 and their scripts depend on: the keybindings, and the stdout contract that makes
-`cd "$(git-branch-manager)"` work. Changing either is a breaking change.
+`cd "$(gibrama)"` work. Changing either is a breaking change.

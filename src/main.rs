@@ -8,10 +8,10 @@ use crossterm::{
 };
 use ratatui::{backend::CrosstermBackend, Terminal};
 
-use git_branch_manager::app::{self, App};
-use git_branch_manager::cli::{self, Action};
-use git_branch_manager::git::{self, GitOperations};
-use git_branch_manager::ui;
+use gibrama::app::{self, App};
+use gibrama::cli::{self, Action};
+use gibrama::git::{self, GitOperations};
+use gibrama::ui;
 
 fn main() -> Result<()> {
     // Answered before the repository is opened, so `-v` works anywhere rather
@@ -25,7 +25,7 @@ fn main() -> Result<()> {
     let mut app = App::new(git::RealGit::new(repo))?;
 
     // A previous update on Windows may have left the old image beside the new one.
-    git_branch_manager::update::clean_after_update();
+    gibrama::update::clean_after_update();
     app.start_update_check();
 
     let mut terminal = setup_terminal()?;
@@ -36,16 +36,14 @@ fn main() -> Result<()> {
     // Switching to a branch that lives in a linked worktree means changing
     // directory, which a child process can't do for its parent shell. Print the
     // path on stdout — the only thing this program ever writes there — so a
-    // wrapper can act on it:  cd "$(git-branch-manager)"
+    // wrapper can act on it:  cd "$(gibrama)"
     // stderr, like everything else the UI says: stdout is reserved below.
     if let Some(name) = &app.switched_to {
         eprintln!("switched to {name}");
     }
 
     if let Some(path) = app.switch_to_worktree {
-        eprintln!(
-            "branch is checked out in a worktree; cd there with: cd \"$(git-branch-manager)\""
-        );
+        eprintln!("branch is checked out in a worktree; cd there with: cd \"$(gibrama)\"");
         println!("{}", path.display());
     }
     Ok(())
@@ -53,7 +51,7 @@ fn main() -> Result<()> {
 
 /// The UI is drawn on **stderr**, not stdout: stdout is reserved for the one
 /// machine-readable line we may print on exit (the worktree path), so that
-/// `cd "$(git-branch-manager)"` captures the path and nothing else.
+/// `cd "$(gibrama)"` captures the path and nothing else.
 fn setup_terminal() -> Result<Terminal<CrosstermBackend<io::Stderr>>> {
     enable_raw_mode()?;
     let mut stderr = io::stderr();

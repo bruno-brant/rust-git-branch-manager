@@ -6,7 +6,7 @@
 //! credential configuration is honoured for free.
 //!
 //! Nothing here ever writes to stdout. That stream carries one thing only — the
-//! worktree path for `cd "$(git-branch-manager)"` — so update chatter would
+//! worktree path for `cd "$(gibrama)"` — so update chatter would
 //! break shell wrappers.
 
 use std::fs;
@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{anyhow, bail, Context, Result};
 use sha2::{Digest, Sha256};
 
-pub const REPO: &str = "bruno-brant/rust-git-branch-manager";
+pub const REPO: &str = "bruno-brant/gibrama";
 
 /// The version this binary was built as, without the leading `v`.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -26,10 +26,19 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// How long a check is trusted before asking the network again.
 const CACHE_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Where releases live. `GBM_BASE_URL` overrides it, which is what the tests
+/// A setting from the environment, under its `GIBRAMA_` name or the `GBM_` one
+/// the tool used before it was renamed. The old spelling is still honoured so a
+/// line already sitting in someone's shell profile keeps working.
+fn setting(name: &str) -> Option<String> {
+    std::env::var(format!("GIBRAMA_{name}"))
+        .or_else(|_| std::env::var(format!("GBM_{name}")))
+        .ok()
+}
+
+/// Where releases live. `GIBRAMA_BASE_URL` overrides it, which is what the tests
 /// point at a local server (the same override `install.sh` offers).
 pub fn base_url() -> String {
-    std::env::var("GBM_BASE_URL").unwrap_or_else(|_| format!("https://github.com/{REPO}"))
+    setting("BASE_URL").unwrap_or_else(|| format!("https://github.com/{REPO}"))
 }
 
 /// Result of a check, as the UI needs to think about it.
@@ -115,7 +124,7 @@ pub fn cache_path() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
     }?;
-    Some(dir.join("git-branch-manager").join("last-update-check"))
+    Some(dir.join("gibrama").join("last-update-check"))
 }
 
 /// A cached result still inside its TTL, if there is one.
@@ -141,7 +150,7 @@ pub fn write_cache(path: &Path, version: &str, now: SystemTime) -> Result<()> {
 ///
 /// Errors are the caller's to swallow — being offline is not a malfunction.
 pub fn check() -> Result<Status> {
-    if std::env::var_os("GBM_NO_UPDATE_CHECK").is_some() {
+    if setting("NO_UPDATE_CHECK").is_some() {
         return Ok(Status::Current);
     }
     let cache = cache_path();
@@ -188,7 +197,7 @@ pub fn asset_name(version: &str) -> Result<String> {
     } else {
         "tar.gz"
     };
-    Ok(format!("git-branch-manager-{version}-{platform}.{ext}"))
+    Ok(format!("gibrama-{version}-{platform}.{ext}"))
 }
 
 /// The expected hash for `asset` out of a `SHA256SUMS` file. The `*` form is
@@ -271,7 +280,7 @@ pub fn replace_binary(target: &Path, new: &Path) -> Result<()> {
 
     // Stage beside the target: rename cannot cross filesystems, and the
     // download lives in a temp dir that often is one.
-    let staged = dir.join(".git-branch-manager.update");
+    let staged = dir.join(".gibrama.update");
     fs::copy(new, &staged).with_context(|| {
         format!(
             "cannot write to {} — this install may need elevated rights, \
@@ -355,16 +364,16 @@ pub fn install_to(target: &Path, version: &str, progress: &dyn Fn(&str)) -> Resu
     progress("installing");
     extract(&archive, &tmp.path)?;
     let binary = find_binary(&tmp.path)
-        .ok_or_else(|| anyhow!("the downloaded archive did not contain git-branch-manager"))?;
+        .ok_or_else(|| anyhow!("the downloaded archive did not contain gibrama"))?;
     replace_binary(target, &binary)
 }
 
-/// The unpacked archive holds `<name>-<version>-<platform>/git-branch-manager`.
+/// The unpacked archive holds `<name>-<version>-<platform>/gibrama`.
 fn find_binary(root: &Path) -> Option<PathBuf> {
     let name = if cfg!(windows) {
-        "git-branch-manager.exe"
+        "gibrama.exe"
     } else {
-        "git-branch-manager"
+        "gibrama"
     };
     let direct = root.join(name);
     if direct.is_file() {
@@ -455,11 +464,11 @@ ddd\trefs/tags/not-a-version
     #[test]
     fn asset_names_match_what_the_release_workflow_publishes() {
         let name = asset_name("v0.5.0").unwrap();
-        assert!(name.starts_with("git-branch-manager-v0.5.0-"), "{name}");
+        assert!(name.starts_with("gibrama-v0.5.0-"), "{name}");
         let expected = match (std::env::consts::OS, std::env::consts::ARCH) {
-            ("linux", "x86_64") => "git-branch-manager-v0.5.0-linux-x86_64-static.tar.gz",
-            ("macos", _) => "git-branch-manager-v0.5.0-macos-universal.tar.gz",
-            ("windows", _) => "git-branch-manager-v0.5.0-windows-x86_64.zip",
+            ("linux", "x86_64") => "gibrama-v0.5.0-linux-x86_64-static.tar.gz",
+            ("macos", _) => "gibrama-v0.5.0-macos-universal.tar.gz",
+            ("windows", _) => "gibrama-v0.5.0-windows-x86_64.zip",
             _ => return,
         };
         assert_eq!(name, expected);
@@ -468,16 +477,16 @@ ddd\trefs/tags/not-a-version
     #[test]
     fn hashes_are_read_out_of_a_sums_file() {
         let sums = "\
-abc123  git-branch-manager-v0.5.0-linux-x86_64.tar.gz
-DEF456 *git-branch-manager-v0.5.0-windows-x86_64.zip
+abc123  gibrama-v0.5.0-linux-x86_64.tar.gz
+DEF456 *gibrama-v0.5.0-windows-x86_64.zip
 ";
         assert_eq!(
-            expected_hash(sums, "git-branch-manager-v0.5.0-linux-x86_64.tar.gz").as_deref(),
+            expected_hash(sums, "gibrama-v0.5.0-linux-x86_64.tar.gz").as_deref(),
             Some("abc123")
         );
         // Binary-mode entries and upper-case digests are the same thing.
         assert_eq!(
-            expected_hash(sums, "git-branch-manager-v0.5.0-windows-x86_64.zip").as_deref(),
+            expected_hash(sums, "gibrama-v0.5.0-windows-x86_64.zip").as_deref(),
             Some("def456")
         );
         assert_eq!(expected_hash(sums, "something-else.tar.gz"), None);
@@ -514,6 +523,17 @@ DEF456 *git-branch-manager-v0.5.0-windows-x86_64.zip
     #[test]
     fn the_opt_out_short_circuits_the_check() {
         let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("GIBRAMA_NO_UPDATE_CHECK", "1");
+        let status = check().unwrap();
+        std::env::remove_var("GIBRAMA_NO_UPDATE_CHECK");
+        assert_eq!(status, Status::Current);
+    }
+
+    #[test]
+    fn the_old_gbm_spelling_of_a_setting_still_works() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Someone who put this in their shell profile before the rename should
+        // not quietly start getting update checks again.
         std::env::set_var("GBM_NO_UPDATE_CHECK", "1");
         let status = check().unwrap();
         std::env::remove_var("GBM_NO_UPDATE_CHECK");
@@ -521,10 +541,21 @@ DEF456 *git-branch-manager-v0.5.0-windows-x86_64.zip
     }
 
     #[test]
+    fn the_new_spelling_wins_when_both_are_set() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        std::env::set_var("GBM_BASE_URL", "file:///old");
+        std::env::set_var("GIBRAMA_BASE_URL", "file:///new");
+        let url = base_url();
+        std::env::remove_var("GBM_BASE_URL");
+        std::env::remove_var("GIBRAMA_BASE_URL");
+        assert_eq!(url, "file:///new");
+    }
+
+    #[test]
     fn replacing_a_binary_swaps_the_contents_in_place() {
         let dir = std::env::temp_dir().join(format!("gbm-replace-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let target = dir.join("git-branch-manager");
+        let target = dir.join("gibrama");
         let new = dir.join("downloaded");
         fs::write(&target, b"old").unwrap();
         fs::write(&new, b"new").unwrap();
@@ -533,7 +564,7 @@ DEF456 *git-branch-manager-v0.5.0-windows-x86_64.zip
 
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert!(
-            !dir.join(".git-branch-manager.update").exists(),
+            !dir.join(".gibrama.update").exists(),
             "the staging file must not be left behind"
         );
         #[cfg(unix)]
@@ -548,7 +579,7 @@ DEF456 *git-branch-manager-v0.5.0-windows-x86_64.zip
     #[test]
     fn replacing_into_an_unwritable_place_explains_itself() {
         let err = replace_binary(
-            Path::new("/nonexistent-dir/git-branch-manager"),
+            Path::new("/nonexistent-dir/gibrama"),
             Path::new("/etc/hostname"),
         )
         .unwrap_err()
